@@ -757,7 +757,35 @@ impl ApplyLandlock for VsockConfig {
     }
 }
 
-#[cfg(feature = "ivshmem")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct E1000Config {
+    #[serde(default = "default_e1000_mac")]
+    pub mac: MacAddr,
+    pub tap: Option<String>,
+    pub ip: Option<IpAddr>,
+    pub mask: Option<IpAddr>,
+    #[serde(default)]
+    pub pci_segment: u16,
+    pub id: Option<String>,
+}
+
+pub fn default_e1000_mac() -> MacAddr {
+    MacAddr::local_random()
+}
+
+impl Default for E1000Config {
+    fn default() -> Self {
+        Self {
+            mac: default_e1000_mac(),
+            tap: None,
+            ip: None,
+            mask: None,
+            pci_segment: 0,
+            id: None,
+        }
+    }
+}
+
 pub const DEFAULT_IVSHMEM_SIZE: usize = 128;
 
 #[cfg(feature = "ivshmem")]
@@ -1050,6 +1078,7 @@ pub struct VmConfig {
     #[cfg(feature = "pvmemcontrol")]
     #[serde(default)]
     pub pvmemcontrol: Option<PvmemcontrolConfig>,
+    pub e1000: Option<Vec<E1000Config>>,
     #[serde(default)]
     pub pvpanic: bool,
     #[serde(default)]

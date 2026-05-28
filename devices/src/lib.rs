@@ -12,6 +12,7 @@ pub mod acpi;
 pub mod aia;
 #[cfg(target_arch = "x86_64")]
 pub mod debug_console;
+pub mod e1000;
 #[cfg(target_arch = "aarch64")]
 pub mod gic;
 pub mod interrupt_controller;
@@ -30,6 +31,7 @@ pub mod tpm;
 use bitflags::bitflags;
 
 pub use self::acpi::{AcpiGedDevice, AcpiPmTimerDevice, AcpiShutdownDevice};
+pub use self::e1000::E1000Device;
 #[cfg(feature = "ivshmem")]
 pub use self::ivshmem::IvshmemDevice;
 pub use self::pvpanic::{PVPANIC_DEVICE_MMIO_SIZE, PvPanicDevice};

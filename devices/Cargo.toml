@@ -12,9 +12,11 @@ arch = { path = "../arch" }
 bitfield-struct = { version = "0.13.0", optional = true }
 bitflags = { workspace = true }
 byteorder = { workspace = true }
+epoll = { workspace = true }
 event_monitor = { path = "../event_monitor" }
 hypervisor = { path = "../hypervisor" }
 libc = { workspace = true }
+net_util = { path = "../net_util" }
 linux-loader = { workspace = true, features = [
   "bzimage",
   "elf",

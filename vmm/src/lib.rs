@@ -2751,6 +2751,7 @@ mod unit_tests {
             vsock: None,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol: None,
+            e1000: None,
             pvpanic: false,
             iommu: false,
             numa: None,

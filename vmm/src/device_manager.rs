@@ -122,8 +122,9 @@ use crate::serial_manager::{Error as SerialManagerError, SerialManager};
 use crate::vm_config::IvshmemConfig;
 use crate::vm_config::{
     ConsoleOutputMode, DEFAULT_IOMMU_ADDRESS_WIDTH_BITS, DEFAULT_PCI_SEGMENT_APERTURE_WEIGHT,
-    DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, NetConfig, PciDeviceCommonConfig,
-    PmemConfig, UserDeviceConfig, VdpaConfig, VhostMode, VmConfig, VsockConfig,
+    DeviceConfig, DiskConfig, E1000Config, FsConfig, GenericVhostUserConfig, NetConfig,
+    PciDeviceCommonConfig, PmemConfig, UserDeviceConfig, VdpaConfig, VhostMode, VmConfig,
+    VsockConfig,
 };
 use crate::{DEVICE_MANAGER_SNAPSHOT_ID, GuestRegionMmap, PciDeviceInfo, device_node};
 
@@ -145,6 +146,7 @@ const IOMMU_DEVICE_NAME: &str = "__iommu";
 const PVMEMCONTROL_DEVICE_NAME: &str = "__pvmemcontrol";
 const BALLOON_DEVICE_NAME: &str = "__balloon";
 const CONSOLE_DEVICE_NAME: &str = "__console";
+const E1000_DEVICE_NAME_PREFIX: &str = "_e1000";
 const PVPANIC_DEVICE_NAME: &str = "__pvpanic";
 #[cfg(feature = "ivshmem")]
 const IVSHMEM_DEVICE_NAME: &str = "__ivshmem";
@@ -641,6 +643,14 @@ pub enum DeviceManagerError {
     #[error("Cannot create a PvPanic device")]
     PvPanicCreate(#[source] devices::pvpanic::PvPanicError),
 
+    /// Cannot create an e1000 device
+    #[error("Cannot create e1000 device: {0}")]
+    E1000Create(#[source] devices::e1000::E1000Error),
+
+    /// Cannot create TAP for e1000
+    #[error("Cannot create TAP for e1000: {0}")]
+    E1000TapCreate(#[source] net_util::OpenTapError),
+
     #[cfg(feature = "ivshmem")]
     /// Cannot create a ivshmem device
     #[error("Cannot create a ivshmem device: {0}")]
@@ -1125,6 +1135,9 @@ pub struct DeviceManager {
         Arc<Mutex<PvmemcontrolPciDevice>>,
     )>,
 
+    // e1000 devices
+    e1000_devices: Vec<Arc<Mutex<devices::E1000Device>>>,
+
     // pvpanic device
     pvpanic_device: Option<Arc<Mutex<devices::PvPanicDevice>>>,
 
@@ -1429,6 +1442,7 @@ impl DeviceManager {
             gpio_device: None,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol_devices: None,
+            e1000_devices: Vec::new(),
             pvpanic_device: None,
             force_access_platform,
             boot_id_list,
@@ -1559,6 +1573,8 @@ impl DeviceManager {
                     Some((pvmemcontrol_bus_device, pvmemcontrol_pci_device));
             }
         }
+
+        self.add_e1000_devices(snapshot)?;
 
         if self.config.clone().lock().unwrap().pvpanic {
             self.pvpanic_device = self.add_pvpanic_device(snapshot)?;
@@ -4438,6 +4454,108 @@ impl DeviceManager {
         self.device_tree.lock().unwrap().insert(id, node);
 
         Ok(pci_device_bdf)
+    }
+
+    fn add_e1000_devices(
+        &mut self,
+        snapshot: Option<&Snapshot>,
+    ) -> DeviceManagerResult<()> {
+        let e1000_configs = self.config.lock().unwrap().e1000.clone();
+        if let Some(configs) = e1000_configs {
+            for (idx, cfg) in configs.iter().enumerate() {
+                let device = self.add_e1000_device(cfg, idx, snapshot)?;
+                self.e1000_devices.push(device);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_e1000_device(
+        &mut self,
+        e1000_cfg: &E1000Config,
+        idx: usize,
+        snapshot: Option<&Snapshot>,
+    ) -> DeviceManagerResult<Arc<Mutex<devices::E1000Device>>> {
+        let id = e1000_cfg
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("{E1000_DEVICE_NAME_PREFIX}{idx}"));
+        let pci_segment_id = e1000_cfg.pci_segment;
+
+        info!("Creating e1000 device {id}");
+
+        let (pci_segment_id, pci_device_bdf, resources) =
+            self.pci_resources(&id, pci_segment_id, None)?;
+
+        let snapshot = snapshot_from_id(snapshot, id.as_str());
+
+        let mac_slice = e1000_cfg.mac.get_bytes();
+        let mut mac_bytes = [0u8; 6];
+        mac_bytes.copy_from_slice(mac_slice);
+
+        let mut e1000_device =
+            devices::E1000Device::new(id.clone(), mac_bytes, None, snapshot)
+                .map_err(DeviceManagerError::E1000Create)?;
+
+        // Set up guest memory access
+        let memory = self.memory_manager.lock().unwrap().guest_memory();
+        e1000_device.set_guest_memory(memory);
+
+        // Set up legacy interrupt
+        if let Some(legacy_interrupt_manager) = &self.legacy_interrupt_manager {
+            let irq = self.pci_segments[pci_segment_id as usize].pci_irq_slots
+                [pci_device_bdf.device() as usize];
+            let interrupt_group = legacy_interrupt_manager
+                .create_group(LegacyIrqGroupConfig {
+                    irq: irq as InterruptIndex,
+                })
+                .map_err(DeviceManagerError::CreateInterruptGroup)?;
+            interrupt_group
+                .enable()
+                .map_err(DeviceManagerError::CreateInterruptGroup)?;
+            e1000_device.set_irq_line(irq);
+            e1000_device.set_interrupt_source_group(interrupt_group);
+        }
+
+        // Create TAP device
+        let mut host_mac = None;
+        let taps = net_util::open_tap(
+            e1000_cfg.tap.as_deref(),
+            e1000_cfg.ip,
+            e1000_cfg.mask,
+            &mut host_mac,
+            None,
+            1, // single queue
+            None,
+        )
+        .map_err(DeviceManagerError::E1000TapCreate)?;
+
+        if let Some(tap) = taps.into_iter().next() {
+            // Disable vnet header — the e1000 is not a virtio device
+            let _ = tap.set_vnet_hdr_size(0);
+            e1000_device.set_tap(tap);
+        }
+
+        // Start RX thread
+        e1000_device.start_rx_thread();
+
+        let e1000_device = Arc::new(Mutex::new(e1000_device));
+
+        let new_resources = self.add_pci_device(
+            e1000_device.clone(),
+            e1000_device.clone(),
+            pci_segment_id,
+            pci_device_bdf,
+            resources,
+        )?;
+
+        let mut node = device_node!(id, e1000_device);
+        node.resources = new_resources;
+        node.pci_bdf = Some(pci_device_bdf);
+        node.pci_device_handle = None;
+        self.device_tree.lock().unwrap().insert(id, node);
+
+        Ok(e1000_device)
     }
 
     fn add_pvpanic_device(

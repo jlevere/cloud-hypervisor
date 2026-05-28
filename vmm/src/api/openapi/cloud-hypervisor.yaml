@@ -669,6 +669,10 @@ components:
           default: false
         rtc:
           $ref: "#/components/schemas/RtcConfig"
+        e1000:
+          type: array
+          items:
+            $ref: "#/components/schemas/E1000Config"
         pvpanic:
           type: boolean
           default: false
@@ -959,6 +963,23 @@ components:
       type: string
       enum: [ByteRange, Full]
       default: ByteRange
+
+    E1000Config:
+      type: object
+      properties:
+        mac:
+          type: string
+        tap:
+          type: string
+        ip:
+          type: string
+        mask:
+          type: string
+        pci_segment:
+          type: integer
+          default: 0
+        id:
+          type: string
 
     DiskConfig:
       type: object

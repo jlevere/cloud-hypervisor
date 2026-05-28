@@ -113,6 +113,9 @@ pub enum Error {
     /// Error parsing network options
     #[error("Error parsing --net")]
     ParseNetwork(#[source] OptionParserError),
+    /// Error parsing e1000 options
+    #[error("Error parsing --e1000")]
+    ParseE1000(#[source] OptionParserError),
     /// Error parsing RNG options
     #[error("Error parsing --rng")]
     ParseRng(#[source] OptionParserError),
@@ -474,6 +477,7 @@ pub struct VmParams<'a> {
     pub vsock: Option<&'a str>,
     #[cfg(feature = "pvmemcontrol")]
     pub pvmemcontrol: bool,
+    pub e1000: Option<Vec<&'a str>>,
     pub pvpanic: bool,
     pub numa: Option<Vec<&'a str>>,
     pub watchdog: bool,
@@ -543,6 +547,9 @@ impl<'a> VmParams<'a> {
         let vsock: Option<&str> = args.get_one::<String>("vsock").map(|x| x as &str);
         #[cfg(feature = "pvmemcontrol")]
         let pvmemcontrol = args.get_flag("pvmemcontrol");
+        let e1000: Option<Vec<&str>> = args
+            .get_many::<String>("e1000")
+            .map(|x| x.map(|y| y as &str).collect());
         let pvpanic = args.get_flag("pvpanic");
         let numa: Option<Vec<&str>> = args
             .get_many::<String>("numa")
@@ -595,6 +602,7 @@ impl<'a> VmParams<'a> {
             vsock,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol,
+            e1000,
             pvpanic,
             numa,
             watchdog,
@@ -1755,6 +1763,46 @@ impl NetConfig {
         }
 
         Ok(())
+    }
+}
+
+impl E1000Config {
+    pub const SYNTAX: &'static str = "E1000 NIC parameters \
+    \"tap=<if_name>,ip=<ip_addr>,mask=<net_mask>,mac=<mac_addr>,\
+    pci_segment=<segment_id>,id=<device_id>\"";
+
+    pub fn parse(e1000: &str) -> Result<Self> {
+        let mut parser = OptionParser::new();
+        parser
+            .add("tap")
+            .add("ip")
+            .add("mask")
+            .add("mac")
+            .add("pci_segment")
+            .add("id");
+        parser.parse(e1000).map_err(Error::ParseE1000)?;
+
+        let tap = parser.get("tap");
+        let ip = parser.convert("ip").map_err(Error::ParseE1000)?;
+        let mask = parser.convert("mask").map_err(Error::ParseE1000)?;
+        let mac = parser
+            .convert("mac")
+            .map_err(Error::ParseE1000)?
+            .unwrap_or_else(default_e1000_mac);
+        let pci_segment = parser
+            .convert("pci_segment")
+            .map_err(Error::ParseE1000)?
+            .unwrap_or_default();
+        let id = parser.get("id");
+
+        Ok(E1000Config {
+            mac,
+            tap,
+            ip,
+            mask,
+            pci_segment,
+            id,
+        })
     }
 }
 
@@ -3476,6 +3524,16 @@ impl VmConfig {
             );
         }
 
+        let mut e1000: Option<Vec<E1000Config>> = None;
+        if let Some(e1000_list) = vm_params.e1000 {
+            e1000 = Some(
+                e1000_list
+                    .iter()
+                    .map(|e| E1000Config::parse(e))
+                    .collect::<Result<Vec<E1000Config>>>()?,
+            );
+        }
+
         #[cfg(feature = "ivshmem")]
         let mut ivshmem: Option<IvshmemConfig> = None;
         #[cfg(feature = "ivshmem")]
@@ -3506,6 +3564,7 @@ impl VmConfig {
             vsock,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol,
+            e1000,
             pvpanic: vm_params.pvpanic,
             iommu: false, // updated in VmConfig::validate()
             numa,
@@ -3646,6 +3705,7 @@ impl Clone for VmConfig {
             user_devices: self.user_devices.clone(),
             vdpa: self.vdpa.clone(),
             vsock: self.vsock.clone(),
+            e1000: self.e1000.clone(),
             numa: self.numa.clone(),
             pci_segments: self.pci_segments.clone(),
             platform: self.platform.clone(),
@@ -4862,6 +4922,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             vsock: None,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol: None,
+            e1000: None,
             pvpanic: false,
             iommu: false,
             numa: None,
@@ -5110,6 +5171,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             vsock: None,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol: None,
+            e1000: None,
             pvpanic: false,
             iommu: false,
             numa: None,

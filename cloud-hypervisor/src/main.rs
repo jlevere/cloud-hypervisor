@@ -32,10 +32,10 @@ use vmm::vm_config::FwCfgConfig;
 #[cfg(feature = "ivshmem")]
 use vmm::vm_config::IvshmemConfig;
 use vmm::vm_config::{
-    BalloonConfig, ConsoleConfig, DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig,
-    LandlockConfig, NetConfig, NumaConfig, PciSegmentConfig, PlatformConfig, PmemConfig,
-    RateLimiterGroupConfig, RngConfig, RtcConfig, SerialConfig, TpmConfig, UserDeviceConfig,
-    VdpaConfig, VmConfig, VsockConfig,
+    BalloonConfig, ConsoleConfig, DeviceConfig, DiskConfig, E1000Config, FsConfig,
+    GenericVhostUserConfig, LandlockConfig, NetConfig, NumaConfig, PciSegmentConfig,
+    PlatformConfig, PmemConfig, RateLimiterGroupConfig, RngConfig, RtcConfig, SerialConfig,
+    TpmConfig, UserDeviceConfig, VdpaConfig, VmConfig, VsockConfig,
 };
 use vmm_sys_util::eventfd::EventFd;
 use vmm_sys_util::signal::block_signal;
@@ -215,6 +215,12 @@ fn get_cli_options_sorted(
         Arg::new("disk")
             .long("disk")
             .help(DiskConfig::SYNTAX)
+            .num_args(1..)
+            .action(ArgAction::Append)
+            .group("vm-config"),
+        Arg::new("e1000")
+            .long("e1000")
+            .help(E1000Config::SYNTAX)
             .num_args(1..)
             .action(ArgAction::Append)
             .group("vm-config"),
@@ -1043,6 +1049,7 @@ mod unit_tests {
             user_devices: None,
             vdpa: None,
             vsock: None,
+            e1000: None,
             pvpanic: false,
             #[cfg(feature = "pvmemcontrol")]
             pvmemcontrol: None,
