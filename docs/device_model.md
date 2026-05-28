@@ -22,6 +22,7 @@ This document describes the device model supported by `cloud-hypervisor`.
 | vhost-user-fs | :x: | :x: | :heavy_check_mark: |
 | vhost-user-net | :x: | :x: | :heavy_check_mark: |
 | VFIO | :heavy_check_mark: | :x: | :heavy_check_mark: |
+| e1000 (Intel 82540EM) | :x: | :x: | :heavy_check_mark: |
 
 ## Legacy devices
 
@@ -234,3 +235,29 @@ support is built-in when the `pci` feature is selected. And because the `pci`
 feature is built-in by default, VFIO support is also built-in by default.
 When VFIO support is built-in, a physical device can be passed through, using
 the flag `--device` in order to enable the VFIO code.
+
+## e1000 (Intel 82540EM)
+
+Emulated Intel 82540EM Gigabit Ethernet NIC. Exposed as PCI device
+`8086:100E` and backed by a host TAP device, matching the QEMU `e1000`
+model. Useful primarily for Windows guests that need a NIC with a KDNET
+transport — Windows ships `kd_02_8086.dll` which speaks directly to
+e1000 hardware registers and enables kernel debugging over the network.
+
+`virtio-net` is the right choice for normal high-throughput networking.
+Pick `e1000` when:
+
+- You need KDNET on a Windows guest (`virtio-net` has no KDNET transport).
+- You need a NIC that works without an in-guest driver install (Windows
+  has an inbox e1000 driver).
+
+This device is always built-in and disabled by default. It is enabled at
+runtime via the `--e1000` option:
+
+```
+--e1000 tap=<if_name>,mac=<mac_addr>,ip=<ip_addr>,mask=<net_mask>,\
+        pci_segment=<segment_id>,id=<device_id>
+```
+
+`tap` is the only required parameter; the rest have sensible defaults. See
+[e1000 documentation](e1000.md) for a full example including KDNET setup.
